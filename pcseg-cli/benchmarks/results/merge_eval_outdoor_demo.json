@@ -1,0 +1,52 @@
+{
+  "no merge": {
+    "objects": 496,
+    "windows": 248,
+    "correct": 39,
+    "duplicated": 58,
+    "fused": 0,
+    "absorbed": 22,
+    "missed": 129,
+    "fused_objects": 0
+  },
+  "IoU": {
+    "objects": 330,
+    "windows": 248,
+    "correct": 80,
+    "duplicated": 17,
+    "fused": 0,
+    "absorbed": 22,
+    "missed": 129,
+    "fused_objects": 0
+  },
+  "IoU + border overlap": {
+    "objects": 278,
+    "windows": 248,
+    "correct": 85,
+    "duplicated": 8,
+    "fused": 0,
+    "absorbed": 26,
+    "missed": 129,
+    "fused_objects": 0
+  },
+  "all rules (default)": {
+    "objects": 271,
+    "windows": 248,
+    "correct": 85,
+    "duplicated": 8,
+    "fused": 0,
+    "absorbed": 26,
+    "missed": 129,
+    "fused_objects": 0
+  },
+  "all rules, no view gating": {
+    "objects": 275,
+    "windows": 248,
+    "correct": 87,
+    "duplicated": 8,
+    "fused": 0,
+    "absorbed": 24,
+    "missed": 129,
+    "fused_objects": 0
+  }
+}

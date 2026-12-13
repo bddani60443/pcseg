@@ -296,6 +296,28 @@ The same run in pcseg-gui: select GroundingDINO `base` and SAM2 `large` in
 prompt, and set **Min score** to 0.42 under Advanced settings - merging at
 IoU 0.10 is already on by default there.
 
+### Choosing prompts and thresholds
+
+pcseg is zero-shot, so the prompt and a few thresholds are the only knobs.
+
+- Start from the defaults (`--dino-box-threshold 0.30 --dino-text-threshold
+  0.25`, no `--sam-score-threshold`, no `--min-score`) and look at
+  `preview.png`.
+- Too many false detections: raise the box/text thresholds (0.35 is a good
+  next step), or add `--min-score` (e.g. 0.4) to drop the weakest final
+  instances. Too few: lower them again, or use the larger models (see
+  [Using a different model size](#using-a-different-model-size)).
+- Name objects with short, plain nouns (`window`, `door`, `column`), one per
+  comma-separated phrase; each phrase is detected on its own, so adding a
+  category does not suppress the others.
+- Overlapping labels: by default the label with fewer points wins, which is
+  right for nested objects (a window inside a building). For labels that
+  compete for the same surfaces, such as `ceiling, floor, wall`, use
+  `--overlap-rule vote`: each point then gets the label with the highest
+  Grounding DINO score summed over all views.
+- Duplicates from overlapping views are kept unless `--merge-duplicates` is
+  given (the desktop viewer merges by default, at IoU 0.10).
+
 ### Prompt-free: `auto-segment`
 
 ```bash
@@ -429,6 +451,16 @@ cd pcseg-cli
 pip install -e ".[dev]"
 pytest
 ```
+
+The suite needs neither model weights nor a GPU: the end-to-end tests replace
+Grounding DINO and SAM2 with deterministic stand-ins. After installing the
+segmentation backends, `pytest tests/test_smoke_real_models.py` runs the real
+models on `examples/outdoor_demo.e57` (about 20 s on a GPU); without the
+weights it is skipped.
+
+LAS exports keep the full class/instance id of every point in an
+`instance_id` extra dimension; the standard classification field holds at
+most 255, so it is clipped when an auto-segment run finds more objects.
 
 # pcseg-gui
 

@@ -108,6 +108,15 @@ def score_labels(gt: np.ndarray, pred: np.ndarray, gt_names: dict[int, str], pre
             "gt_points": int(is_gt.sum()),
             "predicted_points": int(is_pred.sum()),
         }
+    # Points that belong to none of the evaluated classes, and how many of them
+    # were still given one of those classes (false positives outside every class).
+    if 0 not in gt_names:
+        is_none = evaluated & (gt == 0)
+        evaluated_pred = [pid for pid, pname in pred_names.items() if pname in gt_names.values()]
+        scores["none"] = {
+            "gt_points": int(is_none.sum()),
+            "predicted_points": int((is_none & np.isin(pred, evaluated_pred)).sum()),
+        }
     return scores
 
 
@@ -159,10 +168,15 @@ def main() -> None:
 
     scores = score(args.scan, args.decimation, args.ground_truth, args.gt_classes, args.prediction)
     print(f"{'class':<16}{'IoU':>8}{'prec.':>8}{'recall':>8}{'GT pts':>12}{'pred pts':>12}")
-    for name, s_ in scores.items():
+    classes = {name: s_ for name, s_ in scores.items() if name != "none"}
+    for name, s_ in classes.items():
         print(f"{name:<16}{s_['iou']:>8.3f}{s_['precision']:>8.3f}{s_['recall']:>8.3f}"
               f"{s_['gt_points']:>12,}{s_['predicted_points']:>12,}")
-    print(f"{'mean':<16}{np.nanmean([s_['iou'] for s_ in scores.values()]):>8.3f}")
+    print(f"{'mean':<16}{np.nanmean([s_['iou'] for s_ in classes.values()]):>8.3f}")
+    if "none" in scores:
+        none = scores["none"]
+        print(f"{'none':<16}{'':>24}{none['gt_points']:>12,}{none['predicted_points']:>12,}"
+              f"   (points in no evaluated class / of those given a class)")
     if args.json:
         Path(args.json).write_text(json.dumps(scores, indent=2))
 

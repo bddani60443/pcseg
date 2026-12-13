@@ -12,14 +12,19 @@ split into stages:
     segment  the view sweep (or single-point pick) incl. outlier filtering / merging
     export   writing the requested .las / .png outputs
 
-plus total wall time, peak PyTorch GPU memory and the number of instances.
-A warm-up load runs first, so every configuration reads the file from a warm
-OS page cache.
+plus total wall time, peak PyTorch GPU memory, the number of instances and
+the points loaded (after decimation) and exported. Every configuration is run
+--repeats times (default 3) and the median of each figure is reported next to
+the individual runs. The scan's own point counts (grid cells, stored records,
+valid measurements without no-return placeholders) and the model files and
+library versions used are recorded once. A warm-up load runs first, so every
+run reads the file from a warm OS page cache.
 
 Usage:
     python benchmarks/benchmark.py --scan outdoor.e57 --work-dir /tmp/bench \\
         --results benchmarks/results/gb10.json
     python benchmarks/benchmark.py ... --only run-d4 auto-d4     # a subset
+    python benchmarks/benchmark.py ... --repeats 1               # one run per configuration
     python benchmarks/benchmark.py ... --cpu                     # add the CPU run
 """
 from __future__ import annotations
@@ -28,6 +33,7 @@ import argparse
 import json
 import platform
 import re
+import statistics
 import subprocess
 import sys
 import time
@@ -38,6 +44,7 @@ PAPER_PROMPT = ["--prompt", "window, building, road, curb", "--auto-coverage",
                 "--dino-box-threshold", "0.35", "--dino-text-threshold", "0.35", "--sam-score-threshold", "0.90"]
 
 CONFIGS = {
+    "run-d1": ["run", *PAPER_PROMPT, "--decimation", "1"],
     "run-d2": ["run", *PAPER_PROMPT, "--decimation", "2"],
     "run-d4": ["run", *PAPER_PROMPT, "--decimation", "4"],
     "run-d8": ["run", *PAPER_PROMPT, "--decimation", "8"],
@@ -129,6 +136,34 @@ def count_points(events) -> int | None:
     return None
 
 
+def count_loaded(events) -> int | None:
+    for _, msg in events:
+        m = re.search(r"^ScanNode '.*': ([\d,]+)/", msg)
+        if m:
+            return int(m.group(1).replace(",", ""))
+    return None
+
+
+def scan_counts(scan: str) -> dict:
+    """Grid cells, stored records and valid measurements of the scan at full resolution."""
+    code = (
+        "import json, pye57; from fileio.e57_loader import ScanData; from core.projection import real_point_mask\n"
+        f"e = pye57.E57({scan!r}); h = e.get_header(0); cells = (h.rowMaximum + 1) * (h.columnMaximum + 1); e.close()\n"
+        f"node = ScanData({scan!r}, decimation_step=1).load()\n"
+        "print(json.dumps({'grid_cells': int(cells), 'records': int(node.original_point_count),"
+        " 'valid_points': int(real_point_mask(node).sum())}))"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
+    return json.loads(out.strip().splitlines()[-1])
+
+
+def median_of(runs: list[dict]) -> dict:
+    ok = [r for r in runs if r.get("status") == "ok"]
+    keys = ["wall_s", "load_s", "models_s", "segment_s", "export_s", "peak_gpu_gib",
+            "instances", "loaded_points", "exported_points"]
+    return {k: statistics.median(r[k] for r in ok) for k in keys if ok and all(r.get(k) is not None for r in ok)}
+
+
 def run_config(name: str, argv: list[str], scan: str, work_dir: Path, timeout: int) -> dict:
     out_las, out_png = work_dir / f"{name}.las", work_dir / f"{name}.png"
     full_argv = [argv[0], "--input", scan, *argv[1:], "--out", str(out_las), "--out", str(out_png)]
@@ -150,7 +185,8 @@ def run_config(name: str, argv: list[str], scan: str, work_dir: Path, timeout: i
     events = _parse_log(log)
 
     result = {"name": name, "argv": full_argv, "status": "ok" if child.get("exit_code") == 0 else "failed",
-              "wall_s": round(wall, 1), "instances": count_instances(events), "exported_points": count_points(events)}
+              "wall_s": round(wall, 1), "instances": count_instances(events),
+              "loaded_points": count_loaded(events), "exported_points": count_points(events)}
     if result["status"] == "ok":
         result.update(stage_times(events))
     if child.get("peak_gpu_bytes"):
@@ -175,6 +211,15 @@ def hardware() -> dict:
     try:
         import torch
         info["torch"] = torch.__version__
+        info["cuda"] = torch.version.cuda
+    except ImportError:
+        pass
+    try:
+        from services import dino_service, sam_service
+        info["models"] = {"grounding_dino": [Path(dino_service.DEFAULT_CONFIG_PATH).name,
+                                             Path(dino_service.DEFAULT_CHECKPOINT_PATH).name],
+                          "sam2": [Path(sam_service.DEFAULT_CONFIG_PATH).name,
+                                   Path(sam_service.DEFAULT_CHECKPOINT_PATH).name]}
     except ImportError:
         pass
     return info
@@ -188,6 +233,7 @@ def main() -> None:
     parser.add_argument("--only", nargs="+", help="Run only these configurations.")
     parser.add_argument("--cpu", action="store_true", help="Also run the (slow) CPU-only configuration.")
     parser.add_argument("--timeout", type=int, default=3600, help="Per-configuration timeout, seconds.")
+    parser.add_argument("--repeats", type=int, default=3, help="Runs per configuration (default: 3).")
     args = parser.parse_args()
 
     configs = dict(CONFIGS, **(CPU_CONFIG if args.cpu else {}))
@@ -201,9 +247,13 @@ def main() -> None:
                     f"from fileio.e57_loader import ScanData; ScanData({args.scan!r}, decimation_step=8).load()"],
                    check=True, capture_output=True)
 
-    results = [run_config(name, argv, args.scan, work_dir, args.timeout) for name, argv in configs.items()]
-    summary = {"scan": args.scan, "date": datetime.now().isoformat(timespec="seconds"),
-               "hardware": hardware(), "results": results}
+    results = []
+    for name, argv in configs.items():
+        runs = [run_config(name, argv, args.scan, work_dir, args.timeout) for _ in range(args.repeats)]
+        results.append({"name": name, "argv": runs[0]["argv"], "median": median_of(runs), "runs": runs})
+    summary = {"scan": args.scan, "scan_points": scan_counts(args.scan),
+               "date": datetime.now().isoformat(timespec="seconds"),
+               "repeats": args.repeats, "hardware": hardware(), "results": results}
     Path(args.results).parent.mkdir(parents=True, exist_ok=True)
     Path(args.results).write_text(json.dumps(summary, indent=2, ensure_ascii=False))
     print(f"Wrote {args.results}")

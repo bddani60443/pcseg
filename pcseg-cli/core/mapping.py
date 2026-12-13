@@ -108,7 +108,9 @@ class IndexMapper:
         # 3. Dilate + close to fill gaps between sparse projected pixels
         panorama_fov_pixels = self.w * (fov / 360.0)
         zoom_ratio = panorama_fov_pixels / mask_2d.shape[1]
-        kernel_size = int(np.ceil(zoom_ratio)) + 3
+        # Odd, so the kernel is centred and the rim grows evenly on every side
+        # (an even-sized OpenCV kernel shifts the dilation by one pixel).
+        kernel_size = (int(np.ceil(zoom_ratio)) + 3) | 1
         kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kernel_size, kernel_size))
 
         dense_mask = cv2.dilate(sparse_mask, kernel, iterations=1)

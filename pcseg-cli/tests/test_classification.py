@@ -6,7 +6,7 @@ dtype; only the LAS exporter's format-specific ceiling should clip values.
 """
 import numpy as np
 
-from core.classification import assign_classifications, compose_layers
+from core.classification import assign_classifications, compose_layers, vote_indices_by_label
 from core.scan_node import ScanNode
 
 
@@ -114,3 +114,19 @@ def test_compose_layers_matches_assign_classifications_for_a_dict_input():
 
     assert node_a.class_mapping == node_b.class_mapping
     assert np.array_equal(node_a.point_classes, node_b.point_classes)
+
+
+def test_vote_gives_each_point_the_label_with_the_highest_summed_score():
+    from types import SimpleNamespace as Inst
+
+    # Points 0-9: one big "column" box (0.6) over two "ceiling" views (0.5 + 0.5) -> ceiling.
+    # Points 10-14: only "column" -> column. Point 15: nothing -> left out.
+    instances = [
+        Inst(indices=np.arange(0, 15), label="column", score=0.6),
+        Inst(indices=np.arange(0, 10), label="ceiling", score=0.5),
+        Inst(indices=np.arange(0, 10), label="ceiling", score=0.5),
+    ]
+    result = vote_indices_by_label(16, instances)
+
+    assert result["ceiling"].tolist() == list(range(10))
+    assert result["column"].tolist() == list(range(10, 15))

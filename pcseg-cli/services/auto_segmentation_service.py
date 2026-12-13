@@ -75,6 +75,7 @@ class AutoSegmentationService:
         border_merge_overlap: float = 0.6,
         surface_merge_distance: float | None = 0.3,
         merge_rounds: int = 3,
+        view_gating: bool = True,
         progress_callback=None,
         view_grid: tuple[list[tuple[int, int, float, float]], int] | None = None,
         cancel_check=None,
@@ -164,7 +165,7 @@ class AutoSegmentationService:
             candidates, max_rounds=merge_rounds, iou_threshold=merge_iou,
             touches_border=touches_border, border_overlap_threshold=border_merge_overlap,
             points_3d=points_3d, surface_merge_distance=surface_merge_distance,
-            view_keys=view_keys, n_theta=n_theta,
+            view_keys=view_keys if view_gating else None, n_theta=n_theta,
         )
         labels = [f"object_{i:04d}" for i in range(len(merged))]
         colors = generate_label_color(labels)

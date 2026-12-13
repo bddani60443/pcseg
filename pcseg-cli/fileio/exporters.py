@@ -59,9 +59,16 @@ def export_to_las(node: ScanNode, output_filepath: str, mask: np.ndarray | None 
         las.blue = colors[:, 2].astype(np.uint16) * 256
 
     if classes is not None:
+        # The classification field tops out at max_class; the full id (e.g. one
+        # per auto-segment object) always goes into the "instance_id" extra
+        # dimension, so nothing above the ceiling is lost.
+        las.add_extra_dim(laspy.ExtraBytesParams(name="instance_id", type=np.uint32,
+                                                 description="pcseg class/instance id"))
+        las.instance_id = classes.astype(np.uint32)
         overflow = classes > max_class
         if overflow.any():
-            logging.warning(f"{overflow.sum()} points have class IDs beyond {max_class}; clipping to {max_class}.")
+            logging.warning(f"{overflow.sum()} points have class IDs beyond {max_class}; the classification field "
+                            f"is clipped to {max_class}, the full id is in the 'instance_id' extra dimension.")
             classes = np.minimum(classes, max_class)
         las.classification = classes
 

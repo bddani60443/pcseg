@@ -87,6 +87,7 @@ class ScanData:
         if self.progress_callback:
             self.progress_callback(70, "Processing 3D coordinates...")
         points_quantized, scale, center = self._process_coordinates(raw, mask, header)
+        r_mat, t_vec = self._extract_pose(header)
 
         if self.progress_callback:
             self.progress_callback(80, "Computing normals...")
@@ -138,6 +139,8 @@ class ScanData:
             col_max=dec_w,
             hidden_mask=hidden_mask,
             index_mapper=mapper,
+            scanner_origin=t_vec.astype(np.float32),
+            scanner_rotation=r_mat,
         )
 
     def _prepare_grid_info(self, raw: dict, orig_rows: int, orig_cols: int):
@@ -154,6 +157,10 @@ class ScanData:
             )
 
         mask = (row_idx % self.decimation_step == 0) & (col_idx % self.decimation_step == 0)
+        # E57's own "no valid coordinates here" flag, where the file provides it.
+        for field_name in ("cartesianInvalidState", "sphericalInvalidState"):
+            if field_name in raw:
+                mask &= raw[field_name] == 0
 
         dec_h = (orig_rows // self.decimation_step) + 1
         dec_w = (orig_cols // self.decimation_step) + 1

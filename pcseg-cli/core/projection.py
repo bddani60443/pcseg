@@ -99,6 +99,13 @@ def get_face_projection_map(h: int, w: int, theta: float, phi: float, size: int,
     return map_x, map_y
 
 
+def scanner_ranges(node: ScanNode, indices: NDArray | None = None) -> NDArray:
+    """Distance of each point (or of `indices` only) from the scanner position."""
+    pts = node.points_quantized if indices is None else node.points_quantized[indices]
+    pts = pts.astype(np.float32) * node.quant_scale + node.quant_center
+    return np.linalg.norm(pts - node.scanner_origin, axis=1)
+
+
 def real_point_mask(node: ScanNode, min_distance: float = 0.1) -> NDArray:
     """
     True for points at least `min_distance` from the scanner origin, False for
@@ -111,8 +118,7 @@ def real_point_mask(node: ScanNode, min_distance: float = 0.1) -> NDArray:
     point indices (`indices_3d[real_point_mask(node)[indices_3d]]`) so a
     detected instance never silently includes points that aren't real geometry.
     """
-    pts = node.points_quantized.astype(np.float32) * node.quant_scale + node.quant_center
-    return np.linalg.norm(pts, axis=1) > min_distance
+    return scanner_ranges(node) > min_distance
 
 
 def real_scan_mask(node: ScanNode, min_distance: float = 0.1) -> NDArray:
@@ -274,8 +280,8 @@ def compute_indexed_coverage_grid(
 
 def compute_distance_panorama(node: ScanNode, valid_mask: NDArray | None = None) -> NDArray:
     """
-    Per-panorama-cell distance from the scanner origin (world (0,0,0) in the
-    dequantized frame - same convention `real_point_mask` already uses), 0 for
+    Per-panorama-cell distance from the scanner position (`scanner_ranges`,
+    the same convention `real_point_mask` uses), 0 for
     any cell with no real point there. Cheap: the scan's own capture grid is
     (at most) one point per cell, so this is a straight placement via
     IndexMapper.map_to_panorama, not an aggregation over several points.
@@ -295,8 +301,7 @@ def compute_distance_panorama(node: ScanNode, valid_mask: NDArray | None = None)
     the moment the two were combined below), so this pads to match BEFORE
     `valid_mask` (already padded) is applied against it.
     """
-    pts = node.points_quantized.astype(np.float32) * node.quant_scale + node.quant_center
-    distances = np.linalg.norm(pts, axis=1)
+    distances = scanner_ranges(node)
     dist_panorama = node.index_mapper.map_to_panorama(distances, default_value=0.0)
     dist_panorama = pad_img(dist_panorama, fill_value=0.0)
     if valid_mask is not None:
@@ -358,8 +363,7 @@ def compute_multiscale_coverage_grid(
             phi_range=phi_range, theta_range=theta_range,
         )]
 
-    pts = node.points_quantized.astype(np.float32) * node.quant_scale + node.quant_center
-    real_distances = np.linalg.norm(pts[real_mask], axis=1)
+    real_distances = scanner_ranges(node, np.flatnonzero(real_mask))
     dist_panorama = compute_distance_panorama(node, valid_mask)
 
     far_threshold = float(np.percentile(real_distances, far_percentile))
