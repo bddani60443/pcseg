@@ -68,10 +68,12 @@ def test_ground_truth_equal_to_prediction_scores_perfectly(synthetic_scan_path, 
 
     scores = evaluate.score(str(synthetic_scan_path), 1, str(gt_path), str(classes_path), str(prediction))
 
+    none = scores.pop("none")
     assert set(scores) == {"wall", "door"}
     for s in scores.values():
         assert s["gt_points"] > 0
         assert s["iou"] == s["precision"] == s["recall"] == 1.0
+    assert none["predicted_points"] == 0  # nothing outside the classes was labelled
 
 
 def test_door_missing_from_ground_truth_rows_lowers_only_door_precision(synthetic_scan_path, prediction, tmp_path):

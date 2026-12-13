@@ -855,7 +855,7 @@ def test_run_outlier_filtering_stays_serial_below_the_instance_count_threshold()
     node = _make_big_node(6000, seed=2)
     inst = DetectedInstance(indices=np.arange(0, 6000), label="window", score=0.8, color=(1, 1, 1))
 
-    with patch("services.segmentation_service.ProcessPoolExecutor",
+    with patch("services.segmentation_service.ThreadPoolExecutor",
                side_effect=AssertionError("pool should never be constructed for a single big instance")):
         results = _run_outlier_filtering(node, [inst])
 
@@ -870,7 +870,7 @@ def test_run_outlier_filtering_small_instances_never_touch_the_pool():
         DetectedInstance(indices=np.arange(20, 40), label="door", score=0.7, color=(2, 2, 2)),
     ]
 
-    with patch("services.segmentation_service.ProcessPoolExecutor",
+    with patch("services.segmentation_service.ThreadPoolExecutor",
                side_effect=AssertionError("pool should never be constructed for small instances")):
         results = _run_outlier_filtering(node, instances)
 
@@ -878,15 +878,14 @@ def test_run_outlier_filtering_small_instances_never_touch_the_pool():
 
 
 def test_run_outlier_filtering_falls_back_to_serial_when_the_pool_fails():
-    """The pool failing (e.g. no process-spawn permission in some sandboxed
-    environment) must not fail the whole sweep - every instance still gets
+    """The pool failing (e.g. a worker raising) must not fail the whole sweep - every instance still gets
     filtered, just serially instead."""
     node = _make_big_node(6000, seed=3)
     inst_a = DetectedInstance(indices=np.arange(0, 6000), label="window", score=0.8, color=(1, 1, 1))
     inst_b = DetectedInstance(indices=np.arange(0, 6000)[::-1].copy(), label="door", score=0.7, color=(2, 2, 2))
 
-    with patch("services.segmentation_service.ProcessPoolExecutor",
-               side_effect=OSError("no process-spawn permission")):
+    with patch("services.segmentation_service.ThreadPoolExecutor",
+               side_effect=RuntimeError("pool unavailable")):
         results = _run_outlier_filtering(node, [inst_a, inst_b])
 
     assert len(results) == 2

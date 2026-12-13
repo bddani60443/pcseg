@@ -42,6 +42,14 @@ class ScanNode:
     point_classes: Optional[NDArray[np.uint32]] = None
     class_mapping: Optional[dict] = field(default=None)
 
+    # Scanner position in the same frame as the dequantized points: the E57
+    # pose translation (zero for an identity pose). Ranges are measured from
+    # here, not from (0,0,0), so a translated scan keeps its no-return points
+    # recognisable (see core.projection.scanner_ranges).
+    scanner_origin: NDArray[np.float32] = field(default_factory=lambda: np.zeros(3, dtype=np.float32))
+    # The E57 pose rotation (scanner frame -> this frame); identity if none.
+    scanner_rotation: NDArray[np.float64] = field(default_factory=lambda: np.eye(3))
+
     def __str__(self) -> str:
         ratio = 0.0
         if self.original_point_count > 0:

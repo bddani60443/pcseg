@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pcseg"
-version = "0.1.0"
+version = "0.1.2"
 description = "CLI pipeline for prompt-driven point cloud segmentation on structured TLS/LiDAR scans (GroundingDINO + SAM2)."
 readme = "README.md"
 license = { file = "LICENSE" }

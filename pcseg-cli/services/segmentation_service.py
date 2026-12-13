@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
+from core.backprojection import project_view
 from core.colors import generate_label_color
 from core.mask_filters import (
     _filter_outliers_core,
@@ -60,9 +61,11 @@ class SweepResult:
 class SegmentationService:
     """Orchestrates DINO + SAM2 inference over a full 360 sweep. No UI dependency."""
 
-    def __init__(self, dino_service: DinoService, sam_service: SamService) -> None:
+    def __init__(self, dino_service: DinoService, sam_service: SamService, backprojection: str = "index") -> None:
         self.dino = dino_service
         self.sam = sam_service
+        # "index" (default) or one of the evaluation alternatives in core.backprojection.
+        self.backprojection = backprojection
 
     def ensure_models_loaded(self) -> None:
         self.dino._ensure_loaded()
@@ -449,13 +452,19 @@ class SegmentationService:
         sam_scores = np.ravel(sam_scores)
 
         colors = generate_label_color(labels)
+        view_projection = None
+        if self.backprojection != "index":
+            view_projection = project_view(self.backprojection, node, h, w, theta, phi, fov, masks.shape[-1])
         instances = []
         debug_boxes, debug_masks, debug_labels, debug_scores, debug_colors = [], [], [], [], []
         for j in range(masks.shape[0]):
             if sam_scores[j] < sam_score_threshold:
                 continue
             mask_2d = masks[j, 0].astype(bool)
-            indices_3d = node.index_mapper.apply_mask(mask_2d, map_x, map_y, fov)
+            if view_projection is None:
+                indices_3d = node.index_mapper.apply_mask(mask_2d, map_x, map_y, fov)
+            else:
+                indices_3d = view_projection.select(mask_2d)
             indices_3d = indices_3d[real_mask[indices_3d]]
             if len(indices_3d) == 0:
                 continue

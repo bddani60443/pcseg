@@ -29,7 +29,7 @@ Examples:
 """
 from __future__ import annotations
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 import argparse
 import logging
@@ -120,6 +120,17 @@ def build_parser() -> argparse.ArgumentParser:
                            "--merge-duplicates merged more than one into an instance), applied last, after "
                            "outlier-filtering and merging - the semantic-confidence counterpart to "
                            "--sam-score-threshold's mask-quality one, not a replacement for it.")
+    run.add_argument("--overlap-rule", choices=("smaller", "vote"), default="smaller",
+                      help="Which label a point gets when detections of different labels overlap (default: smaller "
+                           "- the label with fewer points wins, right for nested objects such as a window in a "
+                           "building). 'vote': the label with the highest summed Grounding DINO score over all "
+                           "views wins - better for labels that compete for the same surfaces, such as ceiling, "
+                           "wall and floor.")
+    run.add_argument("--backprojection", choices=("index", "exact", "zbuffer"), default="index",
+                      help="How each 2D mask is mapped back to scan points (default: index - the panorama index "
+                           "map with morphological gap closing). For evaluation only: 'exact' projects every point "
+                           "through its own grid cell, with no closing; 'zbuffer' is a rendering baseline that "
+                           "projects points by their 3D coordinates and keeps the visible ones via a depth buffer.")
     run.add_argument("--merge-duplicates", action="store_true",
                       help="Deduplicate instances of the same label that are really one physical object seen "
                            "from multiple overlapping sweep views (default: off - each view's detections stay "
@@ -162,6 +173,9 @@ def build_parser() -> argparse.ArgumentParser:
                        help="Re-run the merge on its own output this many times, so growing clusters can keep "
                             "stitching to newly-adjacent neighbors; stops early once a round finds nothing more to "
                             "merge (default: 3).")
+    auto.add_argument("--no-view-gating", action="store_true",
+                       help="For evaluation: let the border-overlap and surface-distance merge rules fire between "
+                            "any two views, not only grid-adjacent ones (default: adjacent views only).")
     auto.add_argument("--min-points", type=int, default=50,
                        help="Discard a single-view mask if it back-projects to fewer than this many 3D points (default: 50).")
     auto.add_argument("--points-per-side", type=int, default=32,
@@ -245,7 +259,8 @@ def _validate_output_extensions(outputs: list[str]) -> bool:
     return True
 
 
-def _dispatch_output(node, result, output_path: str, preview_channel, export_node=None, export_mask=None) -> str:
+def _dispatch_output(node, result, output_path: str, preview_channel, export_node=None, export_mask=None,
+                     indices_by_label=None) -> str:
     from fileio.exporters import (
         export_mask_preview_image,
         export_to_e57,
@@ -263,7 +278,7 @@ def _dispatch_output(node, result, output_path: str, preview_channel, export_nod
     if suffix in IMAGE_SUFFIXES:
         return export_mask_preview_image(
             node, output_path,
-            indices_by_label=result.indices_by_label(),
+            indices_by_label=indices_by_label if indices_by_label is not None else result.indices_by_label(),
             colors_by_label=result.color_by_label(),
             base_channel=preview_channel,
         )
@@ -291,7 +306,12 @@ def _finish(node, result, args) -> int:
         logging.warning("No objects found. Nothing to export.")
         return 1
 
-    assign_classifications(node, result.indices_by_label())
+    if getattr(args, "overlap_rule", "smaller") == "vote":
+        from core.classification import vote_indices_by_label
+        indices_by_label = vote_indices_by_label(node.point_count, result.instances)
+    else:
+        indices_by_label = result.indices_by_label()
+    assign_classifications(node, indices_by_label)
 
     export_node, export_mask = None, None
     export_decimation = getattr(args, "export_decimation", None)
@@ -307,7 +327,8 @@ def _finish(node, result, args) -> int:
 
     preview_channel = _resolve_channel(node, args.preview_channel)
     for out_path in args.outputs:
-        logging.info(_dispatch_output(node, result, out_path, preview_channel, export_node=export_node, export_mask=export_mask))
+        logging.info(_dispatch_output(node, result, out_path, preview_channel, export_node=export_node,
+                                      export_mask=export_mask, indices_by_label=indices_by_label))
 
     return 0
 
@@ -338,7 +359,7 @@ def run_command(args: argparse.Namespace) -> int:
 
     view_grid = _build_coverage_grid(node, args) if args.auto_coverage else None
 
-    result = SegmentationService(dino, sam).run_sweep(
+    result = SegmentationService(dino, sam, backprojection=args.backprojection).run_sweep(
         node, args.prompt,
         step_deg=args.step_deg, fov=args.fov, out_size=args.view_size,
         dino_channel=dino_channel, sam_channel=sam_channel, phi_angles=args.pitch,
@@ -407,7 +428,8 @@ def auto_segment_command(args: argparse.Namespace) -> int:
         node, step_deg=args.step_deg, fov=args.fov, out_size=args.view_size,
         channel=channel, phi_angles=args.pitch, min_points=args.min_points, merge_iou=args.merge_iou,
         border_merge_overlap=args.border_merge_overlap, surface_merge_distance=surface_merge_distance,
-        merge_rounds=args.merge_rounds, progress_callback=_log_sweep_progress, view_grid=view_grid,
+        merge_rounds=args.merge_rounds, view_gating=not args.no_view_gating,
+        progress_callback=_log_sweep_progress, view_grid=view_grid,
     )
     return _finish(node, result, args)
 

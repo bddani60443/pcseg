@@ -29,6 +29,23 @@ def assign_classifications(node: ScanNode, indices_by_label: dict[str, np.ndarra
     compose_layers(node, ordered)
 
 
+def vote_indices_by_label(point_count: int, instances) -> dict[str, np.ndarray]:
+    """
+    Alternative to the size rule for labels that compete for the same surfaces
+    (e.g. ceiling / wall / floor): each point goes to the label with the
+    highest sum of Grounding DINO scores over all instances covering it, across
+    every view. Returns disjoint {label: indices}, so the order they are
+    applied or drawn in no longer matters.
+    """
+    labels = sorted({inst.label for inst in instances})
+    votes = np.zeros((point_count, len(labels)), dtype=np.float32)
+    for inst in instances:
+        votes[inst.indices, labels.index(inst.label)] += inst.score
+    covered = np.flatnonzero(votes.max(axis=1) > 0)
+    winner = votes[covered].argmax(axis=1)
+    return {label: covered[winner == k] for k, label in enumerate(labels) if (winner == k).any()}
+
+
 def compose_layers(node: ScanNode, layers: list[tuple[str, np.ndarray]]) -> None:
     """
     Like assign_classifications, but takes an explicit ordered sequence of
